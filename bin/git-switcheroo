@@ -385,10 +385,12 @@ copy_local_files() {
 }
 
 run_new_worktree_hooks() {
-  rnh_list=$(mktemp "${TMPDIR:-/tmp}/switcheroo-hooks.XXXXXX") || return 0
-  switcheroo_config -z --get-all switcheroo.newWorktreeHook 2>/dev/null | tr '\0' '\n' >"$rnh_list"
-  while IFS= read -r rnh_cmd; do
-    [ -n "$rnh_cmd" ] || continue
+  rnh_hooks=$(switcheroo_config -z --get-all switcheroo.newWorktreeHook 2>/dev/null | tr '\0' '\n')
+  rnh_ifs=$IFS
+  IFS='
+'
+  set -f
+  for rnh_cmd in $rnh_hooks; do
     if (cd "$2" && SWITCHEROO_BRANCH=$1 SWITCHEROO_WORKTREE=$2 SWITCHEROO_MAIN=$3 sh -c "$rnh_cmd" </dev/null) >&2; then
       say "  ran $rnh_cmd"
     else
@@ -396,9 +398,9 @@ run_new_worktree_hooks() {
       warn "hook $rnh_cmd failed (exit $rnh_status)"
       lift_rc=1
     fi
-  done <"$rnh_list"
-  rm -f "$rnh_list"
-  return 0
+  done
+  set +f
+  IFS=$rnh_ifs
 }
 
 lift_branch() {

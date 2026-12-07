@@ -394,6 +394,17 @@ add_hook() {
   assert_output_contains "noise"
 }
 
+@test "copies and runs hooks without a usable TMPDIR" {
+  commit_ignore .env
+  echo x >"$REPO/.env"
+  add_hook 'touch ran'
+  git branch feature
+  run env SWITCHEROO_CD_FILE="$CD_FILE" TMPDIR="$TEST_ROOT/missing" git-switcheroo lift feature
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_ROOT/repo-feature/.env")" = x ]
+  [ -e "$TEST_ROOT/repo-feature/ran" ]
+}
+
 @test "no hooks when the worktree already existed" {
   add_worktree feature
   add_hook 'touch ran'
