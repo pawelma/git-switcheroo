@@ -405,6 +405,14 @@ add_hook() {
   [ -e "$TEST_ROOT/repo-feature/ran" ]
 }
 
+@test "hooks do not see the cd file" {
+  add_hook 'echo "${SWITCHEROO_CD_FILE-unset}" > cdvar'
+  git branch feature
+  lift feature
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_ROOT/repo-feature/cdvar")" = unset ]
+}
+
 @test "no hooks when the worktree already existed" {
   add_worktree feature
   add_hook 'touch ran'

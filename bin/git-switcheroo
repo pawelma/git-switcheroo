@@ -391,7 +391,7 @@ run_new_worktree_hooks() {
 '
   set -f
   for rnh_cmd in $rnh_hooks; do
-    if (cd "$2" && SWITCHEROO_BRANCH=$1 SWITCHEROO_WORKTREE=$2 SWITCHEROO_MAIN=$3 sh -c "$rnh_cmd" </dev/null) >&2; then
+    if (unset SWITCHEROO_CD_FILE && cd "$2" && SWITCHEROO_BRANCH=$1 SWITCHEROO_WORKTREE=$2 SWITCHEROO_MAIN=$3 sh -c "$rnh_cmd" </dev/null) >&2; then
       say "  ran $rnh_cmd"
     else
       rnh_status=$?
