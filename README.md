@@ -71,7 +71,7 @@ curl -fsSL https://raw.githubusercontent.com/pawelma/git-switcheroo/main/install
 | `feature-y` is already checked out in a worktree | ↪ feature-y lives in … — hopping (nothing created) |
 | Its worktree folder was deleted | ⚠ stale entry removed, then a new worktree as above |
 | Its worktree folder was deleted but the worktree is locked | ✗ … git worktree unlock … first — nothing touched |
-| `feature-y` is checked out in the main checkout | ✗ … can't lift it — use `git land` for that direction |
+| `feature-y` is checked out in the main checkout | ✗ … can't lift it |
 | No such local or remote branch | ✗ no branch feature-y |
 | The branch exists on several remotes | ✗ … exists on several remotes — create it locally first |
 | The target folder already exists | ✗ … already exists — nothing touched |
