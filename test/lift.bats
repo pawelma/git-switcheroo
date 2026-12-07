@@ -248,10 +248,12 @@ commit_ignore() {
   commit_ignore .claude/
   git worktree add -q "$REPO/.claude/worktrees/agent" -b agent
   echo x >"$REPO/.claude/worktrees/agent/.env"
+  echo y >"$REPO/.claude/.env"
   git branch feature
   lift feature
   [ "$status" -eq 0 ]
-  [ ! -e "$TEST_ROOT/repo-feature/.claude" ]
+  [ "$(cat "$TEST_ROOT/repo-feature/.claude/.env")" = y ]
+  [ ! -e "$TEST_ROOT/repo-feature/.claude/worktrees" ]
 }
 
 @test "copies paths with spaces" {
@@ -273,6 +275,33 @@ commit_ignore() {
   lift feature
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_ROOT/repo-feature/.env")" = x ]
+}
+
+stub_counting() {
+  local real
+  mkdir -p "$TEST_ROOT/stubs"
+  for cmd in "$@"; do
+    real=$(type -P "$cmd")
+    printf '#!/bin/sh\necho %s >>"%s"\nexec %s "$@"\n' "$cmd" "$TEST_ROOT/calls" "$real" >"$TEST_ROOT/stubs/$cmd"
+    chmod +x "$TEST_ROOT/stubs/$cmd"
+  done
+  : >"$TEST_ROOT/calls"
+}
+
+@test "copy enumeration does not start a process per ignored file" {
+  commit_ignore vendor/ '*.log'
+  mkdir -p "$REPO/vendor/lib"
+  for i in $(seq 1 300); do
+    : >"$REPO/vendor/lib/f$i.rb"
+    : >"$REPO/app/f$i.log"
+  done
+  echo x >"$REPO/vendor/lib/.env"
+  git branch feature
+  stub_counting basename dirname test
+  PATH="$TEST_ROOT/stubs:$PATH" lift feature
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_ROOT/repo-feature/vendor/lib/.env")" = x ]
+  [ "$(wc -l <"$TEST_ROOT/calls")" -lt 20 ]
 }
 
 @test "newWorktreeCopy replaces the defaults" {

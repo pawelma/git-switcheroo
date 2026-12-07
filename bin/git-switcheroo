@@ -313,43 +313,59 @@ remote_branch_ref() {
 }
 
 copy_pattern_matches() {
-  while IFS= read -r cpm_pattern; do
-    [ -n "$cpm_pattern" ] || continue
+  for cpm_pattern in $copy_patterns; do
     # shellcheck disable=SC2254
     case $1 in
       $cpm_pattern) return 0 ;;
     esac
-  done <<EOP
-$2
-EOP
+  done
   return 1
 }
 
 list_copy_candidates() {
-  git -C "$1" ls-files -z --others --ignored --exclude-standard --directory | tr '\0' '\n' |
-    while IFS= read -r lcc_entry; do
-      case $lcc_entry in
-        */)
-          case $(basename "$lcc_entry") in node_modules) continue ;; esac
-          [ -e "$1/${lcc_entry}.git" ] && continue
-          find "$1/$lcc_entry" \( -name node_modules -o -exec test -e '{}/.git' \; \) -prune -o -type f -print |
-            while IFS= read -r lcc_file; do printf '%s\n' "${lcc_file#"$1"/}"; done
-          ;;
-        *) printf '%s\n' "$lcc_entry" ;;
-      esac
-    done
+  lcc_root=$1
+  lcc_ignored=$(git -C "$lcc_root" ls-files -z --others --ignored --exclude-standard --directory | tr '\0' '\n')
+  set --
+  for lcc_entry in $lcc_ignored; do
+    case $lcc_entry in
+      */) [ -e "$lcc_root/${lcc_entry}.git" ] || set -- "$@" "$lcc_root/${lcc_entry%/}" ;;
+      *) ! copy_pattern_matches "${lcc_entry##*/}" || printf '%s\n' "$lcc_entry" ;;
+    esac
+  done
+  [ $# -gt 0 ] || return 0
+  set -- "$@" -name node_modules -prune -o -name .git -prune -print -o -type f '('
+  lcc_first=true
+  for lcc_pattern in $copy_patterns; do
+    [ "$lcc_first" = true ] || set -- "$@" -o
+    set -- "$@" -name "$lcc_pattern"
+    lcc_first=false
+  done
+  find "$@" ')' -print | SWITCHEROO_ROOT=$lcc_root awk '
+    { line[NR] = $0; if ($0 ~ /\/\.git$/) repo[substr($0, 1, length($0) - 5)] = 1 }
+    END {
+      root = ENVIRON["SWITCHEROO_ROOT"] "/"
+      for (i = 1; i <= NR; i++) {
+        path = line[i]
+        if (path ~ /\/\.git$/) continue
+        nested = 0
+        dir = path
+        while (sub(/\/[^\/]*$/, "", dir)) if (dir in repo) { nested = 1; break }
+        if (!nested) print substr(path, length(root) + 1)
+      }
+    }'
 }
 
 copy_local_files() {
-  clf_patterns=$(switcheroo_config --get-all switcheroo.newWorktreeCopy) || clf_patterns=''
-  [ -n "$clf_patterns" ] || clf_patterns='.env
+  copy_patterns=$(switcheroo_config --get-all switcheroo.newWorktreeCopy) || copy_patterns=''
+  [ -n "$copy_patterns" ] || copy_patterns='.env
 .env.*
 *.env
 .tool-versions'
-  clf_list=$(mktemp "${TMPDIR:-/tmp}/switcheroo-copy.XXXXXX") || return 0
-  list_copy_candidates "$1" >"$clf_list"
-  while IFS= read -r clf_rel; do
-    copy_pattern_matches "$(basename "$clf_rel")" "$clf_patterns" || continue
+  clf_ifs=$IFS
+  IFS='
+'
+  set -f
+  for clf_rel in $(list_copy_candidates "$1"); do
     clf_dest=$2/$clf_rel
     [ -e "$clf_dest" ] && continue
     if mkdir -p "$(dirname "$clf_dest")" &&
@@ -361,9 +377,9 @@ copy_local_files() {
       warn "could not copy $clf_rel"
       lift_rc=1
     fi
-  done <"$clf_list"
-  rm -f "$clf_list"
-  return 0
+  done
+  set +f
+  IFS=$clf_ifs
 }
 
 run_new_worktree_hooks() {
