@@ -61,3 +61,10 @@ in_fish() {
   assert_output_contains "PWD=$REPO/app"
   [ ! -d "$WT" ]
 }
+
+@test "fish: git lift hops into the new worktree" {
+  git -C "$REPO" branch topic
+  in_fish "cd '$REPO/app'; git lift topic; echo PWD=\$PWD"
+  [ "$status" -eq 0 ]
+  assert_output_contains "PWD=$TEST_ROOT/repo-topic/app"
+}
