@@ -45,11 +45,28 @@ checkout_aliases() {
   done
 }
 
+is_checkout_alias() {
+  case "$(git config --global --get "alias.$1" 2>/dev/null)" in
+    checkout | switch) return 0 ;;
+  esac
+  return 1
+}
+
+short_aliases() {
+  for name in la li cow; do
+    is_checkout_alias "$name" || printf '%s ' "$name"
+  done
+}
+
 previous_selection() {
   sed -n 's/^commands=//p' "$config_file" | tr -d '"'
 }
 
 describe() {
+  if is_checkout_alias "$1"; then
+    printf 'alias for %s' "$(git config --global --get "alias.$1")"
+    return
+  fi
   case "$1" in
     checkout | switch) printf 'every interactive "git %s" (opt-in)' "$1" ;;
     la) printf 'short for git land (opt-in)' ;;
@@ -59,7 +76,7 @@ describe() {
 }
 
 choose_commands() {
-  options="$(checkout_aliases | tr '\n' ' ')checkout switch la li cow"
+  options="$(checkout_aliases | tr '\n' ' ')checkout switch $(short_aliases)"
   if [ -f "$config_file" ]; then
     defaults=$(previous_selection)
   else
@@ -132,6 +149,7 @@ remove_alias() {
 }
 
 install_short_alias() {
+  is_checkout_alias "$1" && return 0
   case " $commands " in
     *" $1 "*)
       install_alias "$1" "$2" && return 0

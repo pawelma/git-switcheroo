@@ -261,3 +261,22 @@ FAKE
     [ "$status" -ne 0 ]
   done
 }
+
+@test "an existing cow checkout alias stays a checkout alias" {
+  git config --global alias.cow checkout
+  install_with "cow"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CONFIG/config")" = 'commands="cow"' ]
+  [ "$(git config --global alias.cow)" = checkout ]
+  refute_output_contains "alias.cow is already set"
+}
+
+@test "the picker lists an existing cow checkout alias once" {
+  git config --global alias.cow checkout
+  answer ""
+  [ "$status" -eq 0 ]
+  assert_output_contains "cow — alias for checkout"
+  refute_output_contains "cow — short for git lift"
+  [ "$(printf '%s\n' "$output" | grep -c ') \[.\] cow ')" -eq 1 ]
+  [ "$(cat "$CONFIG/config")" = 'commands="co sw cow"' ]
+}
