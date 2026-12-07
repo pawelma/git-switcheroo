@@ -366,6 +366,23 @@ copy_local_files() {
   return 0
 }
 
+run_new_worktree_hooks() {
+  rnh_list=$(mktemp "${TMPDIR:-/tmp}/switcheroo-hooks.XXXXXX") || return 0
+  switcheroo_config -z --get-all switcheroo.newWorktreeHook 2>/dev/null | tr '\0' '\n' >"$rnh_list"
+  while IFS= read -r rnh_cmd; do
+    [ -n "$rnh_cmd" ] || continue
+    if (cd "$2" && SWITCHEROO_BRANCH=$1 SWITCHEROO_WORKTREE=$2 SWITCHEROO_MAIN=$3 sh -c "$rnh_cmd" </dev/null) >&2; then
+      say "  ran $rnh_cmd"
+    else
+      rnh_status=$?
+      warn "hook $rnh_cmd failed (exit $rnh_status)"
+      lift_rc=1
+    fi
+  done <"$rnh_list"
+  rm -f "$rnh_list"
+  return 0
+}
+
 lift_branch() {
   [ $# -eq 1 ] || { say "usage: git lift <branch>"; exit 64; }
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { fail "not inside a git work tree"; exit 128; }
@@ -433,6 +450,7 @@ lift_branch() {
   fi || { fail "git worktree add failed for $branch at $target"; exit 1; }
 
   copy_local_files "$main" "$target"
+  run_new_worktree_hooks "$branch" "$target" "$main"
 
   ok "lifted $branch to $target ($(git -C "$target" log -1 --format='%h %s'))"
   land_hop "$target"

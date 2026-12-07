@@ -310,3 +310,55 @@ commit_ignore() {
   [ -d "$TEST_ROOT/repo-feature" ]
   [ "$(cat "$CD_FILE")" = "$TEST_ROOT/repo-feature" ]
 }
+
+add_hook() {
+  git config -f "$HOME/.gitswitcheroo" --add switcheroo.newWorktreeHook "$1"
+}
+
+@test "runs hooks in the new worktree with switcheroo env" {
+  add_hook 'pwd > hook.out; echo "$SWITCHEROO_BRANCH $SWITCHEROO_WORKTREE $SWITCHEROO_MAIN" >> hook.out'
+  git branch feature
+  lift feature
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 1p "$TEST_ROOT/repo-feature/hook.out")" = "$TEST_ROOT/repo-feature" ]
+  [ "$(sed -n 2p "$TEST_ROOT/repo-feature/hook.out")" = "feature $TEST_ROOT/repo-feature $REPO" ]
+}
+
+@test "runs hooks in file order after copying" {
+  commit_ignore .env
+  echo x >"$REPO/.env"
+  add_hook 'test -f .env && echo one >> order'
+  add_hook 'echo two >> order'
+  git branch feature
+  lift feature
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_ROOT/repo-feature/order")" = "$(printf 'one\ntwo')" ]
+}
+
+@test "a failing hook warns, runs the rest, exits 1, still hops" {
+  add_hook 'exit 3'
+  add_hook 'touch second'
+  git branch feature
+  lift feature
+  [ "$status" -eq 1 ]
+  assert_output_contains "failed (exit 3)"
+  [ -e "$TEST_ROOT/repo-feature/second" ]
+  [ "$(cat "$CD_FILE")" = "$TEST_ROOT/repo-feature" ]
+}
+
+@test "hook stdout does not reach the cd file" {
+  add_hook 'echo noise'
+  git branch feature
+  lift feature
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CD_FILE")" = "$TEST_ROOT/repo-feature" ]
+  assert_output_contains "noise"
+}
+
+@test "no hooks when the worktree already existed" {
+  add_worktree feature
+  add_hook 'touch ran'
+  lift feature
+  [ "$status" -eq 0 ]
+  [ ! -e "$WT/ran" ]
+}
