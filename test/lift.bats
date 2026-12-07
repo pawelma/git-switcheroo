@@ -195,3 +195,118 @@ set_lift_config() {
   [ "$status" -eq 1 ]
   assert_output_contains "bare repository"
 }
+
+commit_ignore() {
+  printf '%s\n' "$@" >"$REPO/.gitignore"
+  git -C "$REPO" add .gitignore
+  git -C "$REPO" commit -qm "Ignore $*"
+}
+
+@test "copies default local files" {
+  commit_ignore .env .env.local .overmind.env .tool-versions notes.txt
+  for f in .env .env.local .overmind.env .tool-versions notes.txt; do echo "$f body" >"$REPO/$f"; done
+  git branch feature
+  lift feature
+  [ "$status" -eq 0 ]
+  for f in .env .env.local .overmind.env .tool-versions; do
+    [ "$(cat "$TEST_ROOT/repo-feature/$f")" = "$f body" ]
+  done
+  [ ! -e "$TEST_ROOT/repo-feature/notes.txt" ]
+  assert_output_contains "copied .env"
+}
+
+@test "copies matches inside ignored directories" {
+  commit_ignore config/
+  mkdir "$REPO/config"
+  echo x >"$REPO/config/.env"
+  git branch feature
+  lift feature
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_ROOT/repo-feature/config/.env")" = x ]
+}
+
+@test "copies matches in tracked subdirectories" {
+  commit_ignore .env
+  echo x >"$REPO/app/.env"
+  git branch feature
+  lift feature
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_ROOT/repo-feature/app/.env")" = x ]
+}
+
+@test "skips node_modules" {
+  commit_ignore node_modules/
+  mkdir -p "$REPO/node_modules/pkg"
+  echo x >"$REPO/node_modules/pkg/.env"
+  git branch feature
+  lift feature
+  [ "$status" -eq 0 ]
+  [ ! -e "$TEST_ROOT/repo-feature/node_modules" ]
+}
+
+@test "skips nested worktrees and repos" {
+  commit_ignore .claude/
+  git worktree add -q "$REPO/.claude/worktrees/agent" -b agent
+  echo x >"$REPO/.claude/worktrees/agent/.env"
+  git branch feature
+  lift feature
+  [ "$status" -eq 0 ]
+  [ ! -e "$TEST_ROOT/repo-feature/.claude" ]
+}
+
+@test "copies paths with spaces" {
+  commit_ignore .env
+  mkdir "$REPO/my dir"
+  echo x >"$REPO/my dir/.env"
+  git branch feature
+  lift feature
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_ROOT/repo-feature/my dir/.env")" = x ]
+}
+
+@test "copies from the main checkout when run from a linked worktree" {
+  commit_ignore .env
+  echo x >"$REPO/.env"
+  add_worktree other
+  git branch feature
+  cd "$WT"
+  lift feature
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_ROOT/repo-feature/.env")" = x ]
+}
+
+@test "newWorktreeCopy replaces the defaults" {
+  commit_ignore .env db.local
+  echo x >"$REPO/.env"
+  echo y >"$REPO/db.local"
+  git config -f "$HOME/.gitswitcheroo" switcheroo.newWorktreeCopy '*.local'
+  git branch feature
+  lift feature
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_ROOT/repo-feature/db.local")" = y ]
+  [ ! -e "$TEST_ROOT/repo-feature/.env" ]
+}
+
+@test "keeps the file mode" {
+  commit_ignore .env
+  echo x >"$REPO/.env"
+  chmod 600 "$REPO/.env"
+  git branch feature
+  lift feature
+  [ "$status" -eq 0 ]
+  [ "$(ls -l "$TEST_ROOT/repo-feature/.env" | cut -c1-10)" = "-rw-------" ]
+}
+
+@test "a failed copy warns, keeps the worktree, exits 1, still hops" {
+  [ "$(id -u)" -ne 0 ] || skip "root can read anything"
+  commit_ignore .env
+  echo x >"$REPO/.env"
+  chmod 000 "$REPO/.env"
+  git branch feature
+  lift feature
+  chmod 600 "$REPO/.env"
+  [ "$status" -eq 1 ]
+  assert_output_contains "could not copy .env"
+  [ -d "$TEST_ROOT/repo-feature" ]
+  [ "$(cat "$CD_FILE")" = "$TEST_ROOT/repo-feature" ]
+}

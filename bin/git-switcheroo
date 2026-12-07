@@ -312,6 +312,59 @@ remote_branch_ref() {
   '
 }
 
+copy_pattern_matches() {
+  while IFS= read -r cpm_pattern; do
+    [ -n "$cpm_pattern" ] || continue
+    case $1 in
+      $cpm_pattern) return 0 ;;
+    esac
+  done <<EOP
+$2
+EOP
+  return 1
+}
+
+list_copy_candidates() {
+  git -C "$1" ls-files -z --others --ignored --exclude-standard --directory | tr '\0' '\n' |
+    while IFS= read -r lcc_entry; do
+      case $lcc_entry in
+        */)
+          case $(basename "$lcc_entry") in node_modules) continue ;; esac
+          [ -e "$1/${lcc_entry}.git" ] && continue
+          find "$1/$lcc_entry" \( -name node_modules -o -exec test -e '{}/.git' \; \) -prune -o -type f -print |
+            while IFS= read -r lcc_file; do printf '%s\n' "${lcc_file#"$1"/}"; done
+          ;;
+        *) printf '%s\n' "$lcc_entry" ;;
+      esac
+    done
+}
+
+copy_local_files() {
+  clf_patterns=$(switcheroo_config --get-all switcheroo.newWorktreeCopy) || clf_patterns=''
+  [ -n "$clf_patterns" ] || clf_patterns='.env
+.env.*
+*.env
+.tool-versions'
+  clf_list=$(mktemp "${TMPDIR:-/tmp}/switcheroo-copy.XXXXXX") || return 0
+  list_copy_candidates "$1" >"$clf_list"
+  while IFS= read -r clf_rel; do
+    copy_pattern_matches "$(basename "$clf_rel")" "$clf_patterns" || continue
+    clf_dest=$2/$clf_rel
+    [ -e "$clf_dest" ] && continue
+    if mkdir -p "$(dirname "$clf_dest")" &&
+      cp -p "$1/$clf_rel" "$clf_dest.switcheroo.$$" 2>/dev/null &&
+      mv "$clf_dest.switcheroo.$$" "$clf_dest"; then
+      say "  copied $clf_rel"
+    else
+      rm -f "$clf_dest.switcheroo.$$"
+      warn "could not copy $clf_rel"
+      lift_rc=1
+    fi
+  done <"$clf_list"
+  rm -f "$clf_list"
+  return 0
+}
+
 lift_branch() {
   [ $# -eq 1 ] || { say "usage: git lift <branch>"; exit 64; }
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { fail "not inside a git work tree"; exit 128; }
@@ -377,6 +430,8 @@ lift_branch() {
   else
     git -C "$main" worktree add -q "$target" "$branch"
   fi || { fail "git worktree add failed for $branch at $target"; exit 1; }
+
+  copy_local_files "$main" "$target"
 
   ok "lifted $branch to $target ($(git -C "$target" log -1 --format='%h %s'))"
   land_hop "$target"
