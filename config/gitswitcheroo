@@ -1,0 +1,11 @@
+# git-switcheroo — https://github.com/pawelma/git-switcheroo
+[switcheroo]
+	# where git lift puts worktrees; relative paths are relative to the main checkout
+	newWorktreePath = ../{repo}-{branch}
+	# gitignored files copied from the main checkout (matched against the file name)
+	newWorktreeCopy = .env
+	newWorktreeCopy = .env.*
+	newWorktreeCopy = *.env
+	newWorktreeCopy = .tool-versions
+	# run in the new worktree after creation and copying
+	# newWorktreeHook = bun install --frozen-lockfile
