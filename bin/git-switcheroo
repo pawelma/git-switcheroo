@@ -275,7 +275,7 @@ fill_placeholder() {
   printf '%s' "$fill_out$fill_rest"
 }
 
-new_worktree_path() {
+read_worktree_path_template() {
   template=$(switcheroo_config --get switcheroo.newWorktreePath) || template=''
   [ -n "$template" ] || template='../{repo}-{branch}'
   case $template in
@@ -284,6 +284,9 @@ new_worktree_path() {
   esac
   leftover=$(printf '%s' "$template" | sed 's/{repo}//g; s/{branch}//g' | sed -n 's/.*\({[^}]*}\).*/\1/p')
   [ -z "$leftover" ] || { fail "newWorktreePath has unknown placeholder $leftover — use {repo} and {branch}"; exit 1; }
+}
+
+new_worktree_path() {
   candidate=$(fill_placeholder "$template" repo "$(basename "$1")")
   candidate=$(fill_placeholder "$candidate" branch "$(printf '%s' "$2" | tr / -)")
   case $candidate in
@@ -416,6 +419,7 @@ lift_branch() {
     fail "could not read $HOME/.gitswitcheroo"
     exit 1
   fi
+  read_worktree_path_template
 
   if [ "$(git -C "$main" symbolic-ref --short -q HEAD)" = "$branch" ]; then
     fail "$branch is checked out in the main checkout $main — can't lift it"

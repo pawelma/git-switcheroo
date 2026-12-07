@@ -148,6 +148,17 @@ set_lift_config() {
   [ "$(worktree_count)" -eq 1 ]
 }
 
+@test "a bad newWorktreePath leaves a stale entry alone" {
+  add_worktree feature
+  rm -rf "$WT"
+  set_lift_config '../{repo}-{nope}-{branch}'
+  lift feature
+  [ "$status" -eq 1 ]
+  assert_output_contains "{nope}"
+  refute_output_contains "removing stale entry"
+  git -C "$REPO" worktree list --porcelain | grep -qFx "worktree $WT"
+}
+
 @test "refuses an unparseable ~/.gitswitcheroo" {
   git branch feature
   printf '[switcheroo\n' >"$HOME/.gitswitcheroo"
