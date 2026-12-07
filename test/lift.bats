@@ -66,6 +66,20 @@ set_lift_config() {
   [ ! -e "$TEST_ROOT/clone-HEAD" ]
 }
 
+@test "refuses a branch on several remotes" {
+  git -C "$REPO" branch x
+  git clone -q "$REPO" "$TEST_ROOT/clone"
+  cd "$TEST_ROOT/clone"
+  git remote add upstream "$REPO"
+  git fetch -q upstream
+  lift x
+  [ "$status" -eq 1 ]
+  assert_output_contains "x exists on several remotes — create it locally first"
+  [ ! -e "$TEST_ROOT/clone-x" ]
+  ! git show-ref --verify --quiet refs/heads/x
+  [ "$(git worktree list | wc -l)" -eq 1 ]
+}
+
 @test "hops to the worktree that already has the branch" {
   add_worktree feature
   lift feature
@@ -412,6 +426,10 @@ add_hook() {
   [ "$status" -eq 0 ]
   [ "$(cat "$CD_FILE")" = "$TEST_ROOT/repo-feature" ]
   assert_output_contains "noise"
+  git worktree remove "$TEST_ROOT/repo-feature"
+  run env SWITCHEROO_CD_FILE="$CD_FILE" sh -c 'git-switcheroo lift feature 2>/dev/null'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }
 
 @test "copies and runs hooks without a usable TMPDIR" {
