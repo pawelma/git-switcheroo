@@ -315,6 +315,7 @@ remote_branch_ref() {
 copy_pattern_matches() {
   while IFS= read -r cpm_pattern; do
     [ -n "$cpm_pattern" ] || continue
+    # shellcheck disable=SC2254
     case $1 in
       $cpm_pattern) return 0 ;;
     esac
