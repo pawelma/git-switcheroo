@@ -115,7 +115,7 @@ Optional. `git lift` reads `~/.gitswitcheroo` (git-config syntax, `[switcheroo]`
 ```
 
 - **`newWorktreePath`** (default `../{repo}-{branch}`). `{repo}` is the folder name of the main checkout, `{branch}` is the branch name with `/` turned into `-`. Relative paths start from the main checkout; `~/` means your home directory. It must contain `{branch}`, or every lift would collide.
-- **`newWorktreeCopy`** (repeatable). Glob patterns matched against the file names of *gitignored* files in the main checkout; matches are copied to the same relative path in the new worktree, never overwriting anything. Setting any `newWorktreeCopy` replaces all four defaults, so list the ones you still want. `node_modules` and nested repos or worktrees are skipped.
+- **`newWorktreeCopy`** (repeatable). Glob patterns matched against the file names of *gitignored* files in the main checkout; matches are copied to the same relative path in the new worktree, never overwriting anything. Setting any `newWorktreeCopy` replaces all four defaults, so list the ones you still want; a single empty `newWorktreeCopy =` copies nothing. `node_modules` and nested repos or worktrees are skipped.
 - **`newWorktreeHook`** (repeatable). Commands run with `sh -c` inside the new worktree, in order, after copying. They see `SWITCHEROO_BRANCH`, `SWITCHEROO_WORKTREE` (the new worktree) and `SWITCHEROO_MAIN` (the main checkout).
 
 Exit codes: `0` on success (including when there's no shell wrapper to hop with); `1` if a copy or a hook failed — the worktree is kept and you still hop there — or if the lift couldn't start at all.

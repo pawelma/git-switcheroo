@@ -316,6 +316,16 @@ stub_counting() {
   [ ! -e "$TEST_ROOT/repo-feature/.env" ]
 }
 
+@test "an empty newWorktreeCopy copies nothing" {
+  commit_ignore .env
+  echo x >"$REPO/.env"
+  printf '[switcheroo]\n\tnewWorktreeCopy =\n' >"$HOME/.gitswitcheroo"
+  git branch feature
+  lift feature
+  [ "$status" -eq 0 ]
+  [ ! -e "$TEST_ROOT/repo-feature/.env" ]
+}
+
 @test "keeps the file mode" {
   commit_ignore .env
   echo x >"$REPO/.env"

@@ -324,6 +324,9 @@ copy_pattern_matches() {
 
 list_copy_candidates() {
   lcc_root=$1
+  # shellcheck disable=SC2086
+  set -- $copy_patterns
+  [ $# -gt 0 ] || return 0
   lcc_ignored=$(git -C "$lcc_root" ls-files -z --others --ignored --exclude-standard --directory | tr '\0' '\n')
   set --
   for lcc_entry in $lcc_ignored; do
@@ -356,8 +359,7 @@ list_copy_candidates() {
 }
 
 copy_local_files() {
-  copy_patterns=$(switcheroo_config --get-all switcheroo.newWorktreeCopy) || copy_patterns=''
-  [ -n "$copy_patterns" ] || copy_patterns='.env
+  copy_patterns=$(switcheroo_config --get-all switcheroo.newWorktreeCopy) || copy_patterns='.env
 .env.*
 *.env
 .tool-versions'
