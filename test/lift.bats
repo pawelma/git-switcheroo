@@ -57,6 +57,15 @@ set_lift_config() {
   [ "$(git -C "$TEST_ROOT/clone-remote-only" rev-parse --abbrev-ref remote-only@{upstream})" = "origin/remote-only" ]
 }
 
+@test "refuses HEAD in a clone" {
+  git clone -q "$REPO" "$TEST_ROOT/clone"
+  cd "$TEST_ROOT/clone"
+  lift HEAD
+  [ "$status" -eq 1 ]
+  assert_output_contains "no branch HEAD"
+  [ ! -e "$TEST_ROOT/clone-HEAD" ]
+}
+
 @test "hops to the worktree that already has the branch" {
   add_worktree feature
   lift feature

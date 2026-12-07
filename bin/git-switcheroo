@@ -311,6 +311,7 @@ new_worktree_path() {
 
 remote_branch_ref() {
   git for-each-ref --format='%(refname:strip=2)' refs/remotes | SWITCHEROO_BRANCH=$1 awk '
+    /^[^\/]*\/HEAD$/ { next }
     { i = index($0, "/"); if (substr($0, i + 1) == ENVIRON["SWITCHEROO_BRANCH"]) print }
   '
 }
