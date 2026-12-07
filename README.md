@@ -66,7 +66,7 @@ curl -fsSL https://raw.githubusercontent.com/pawelma/git-switcheroo/main/install
 
 | Situation | Result |
 |---|---|
-| `feature-y` is free (local branch) | a worktree is created at `../shop-feature-y`, your gitignored `.env` and `.tool-versions` are copied in, any hooks run, then ✓ lifted feature-y to … and ↪ your shell `cd`s there |
+| `feature-y` is free (local branch) | a worktree is created at `../shop-feature-y` (by default, see `newWorktreePath`), your gitignored `.env` and `.tool-versions` are copied in, any hooks run, then ✓ lifted feature-y to … and ↪ your shell `cd`s there |
 | `feature-y` only exists on one remote | a local branch tracking it is created in the new worktree, then as above |
 | `feature-y` is already checked out in a worktree | ↪ feature-y lives in … — hopping (nothing created) |
 | Its worktree folder was deleted | ⚠ stale entry removed, then a new worktree as above |
@@ -89,7 +89,7 @@ curl -fsSL https://raw.githubusercontent.com/pawelma/git-switcheroo/main/install
 
 **Testing what an agent built.** The agent finished `feature-x` in its worktree, but trying it out needs the slow setup (dependencies, `.env`, database) that only your main checkout has. `git land` from the worktree moves `feature-x` and its uncommitted work into the main checkout, removes the worktree and drops you there; point the agent at the main checkout to keep going. The worktree's gitignored files (its own `node_modules`, `.env`…) go with it — the main checkout keeps its own.
 
-**Looking at other work while an agent uses the main checkout.** An agent is busy in your main checkout and you want to look at or test `feature-y` without disturbing its files. `git lift feature-y` creates `../shop-feature-y` next to the repo, copies your `.env` and `.tool-versions` into it, runs your `newWorktreeHook` (say, `bun install --frozen-lockfile`) and drops you there. Poke around, run it, and when you're done `git land feature-y` brings the branch (and any uncommitted work) back to the main checkout and removes the worktree.
+**Looking at other work while an agent uses the main checkout.** An agent is busy in your main checkout and you want to look at or test `feature-y` without disturbing its files. `git lift feature-y` creates `../shop-feature-y` next to the repo, copies your `.env` and `.tool-versions` into it, runs your `newWorktreeHook` (say, `bun install --frozen-lockfile`) and drops you there. Poke around, run it, and when you're done `cd` out and `git worktree remove ../shop-feature-y` (from anywhere in the repo). Only `git land feature-y` once the agent is finished with the main checkout and you actually want the branch there — it switches the main checkout's files.
 
 **Deep in a subdirectory.** In `app/models`? You land in `app/models` of the other worktree.
 
@@ -118,7 +118,7 @@ Optional. `git lift` reads `~/.gitswitcheroo` (git-config syntax, `[switcheroo]`
 - **`newWorktreeCopy`** (repeatable). Glob patterns matched against the file names of *gitignored* files in the main checkout; matches are copied to the same relative path in the new worktree, never overwriting anything. Setting any `newWorktreeCopy` replaces all four defaults, so list the ones you still want; a single empty `newWorktreeCopy =` copies nothing. `node_modules` and nested repos or worktrees are skipped.
 - **`newWorktreeHook`** (repeatable). Commands run with `sh -c` inside the new worktree, in order, after copying. They see `SWITCHEROO_BRANCH`, `SWITCHEROO_WORKTREE` (the new worktree) and `SWITCHEROO_MAIN` (the main checkout).
 
-Exit codes: `0` on success (including when there's no shell wrapper to hop with); `1` if a copy or a hook failed — the worktree is kept and you still hop there — or if the lift couldn't start at all.
+Exit codes for `git lift`: `0` on success (including when there's no shell wrapper to hop with); `1` if a copy or a hook failed — the worktree is kept and you still hop there — or if the lift was refused (the table above); `64` for a usage error; `128` outside a git work tree.
 
 ## How it works
 
