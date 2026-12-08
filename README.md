@@ -16,7 +16,7 @@ curl -fsSL https://raw.githubusercontent.com/pawelma/git-switcheroo/main/install
 
 Open a new shell. That's it. Works in **fish**, **zsh** and **bash** (macOS & Linux).
 
-The installer asks which of your commands it may take over — it finds your existing aliases for `checkout`/`switch` (like `co`, `sw`) and pre-selects them. Plain `git checkout` / `git switch` are offered too, but are never taken over unless you pick them. `git sr` and `git land` are always added; the short `git la` is offered but not pre-selected (it's a common alias for `log --all`).
+The installer asks which of your commands it may take over — it finds your existing aliases for `checkout`/`switch` (like `co`, `sw`) and pre-selects them. Plain `git checkout` / `git switch` are offered too, but are never taken over unless you pick them. `git sr`, `git land` and `git lift` are always added; the short `git la` (for `land`) and `git li` / `git cow` (for `lift`) are offered but not pre-selected (`la` is a common alias for `log --all`). It also writes a starter `~/.gitswitcheroo` if you don't have one — see [Configuration](#configuration).
 
 Run the same line again to update. Remove with:
 
@@ -60,6 +60,25 @@ curl -fsSL https://raw.githubusercontent.com/pawelma/git-switcheroo/main/install
 | No shell wrapper (a script, an agent, a shell opened before installing) and you're inside that worktree | ✗ no shell wrapper to move you out of … — cd … && git land feature-x — nothing touched, so your shell never ends up in a deleted folder |
 | The checkout or carrying the changes fails | everything goes back to the worktree, or you're told which stash holds the changes; the worktree is only removed once the branch and its changes are safely in the main checkout |
 
+## What happens when you `git lift feature-y`
+
+`git lift` is the opposite of `git land`: it gives a branch its own sibling worktree and drops you there, without touching the files in your main checkout. Run it from anywhere in the repo.
+
+| Situation | Result |
+|---|---|
+| `feature-y` is free (local branch) | a worktree is created at `../shop-feature-y` (by default, see `newWorktreePath`), your gitignored `.env` and `.tool-versions` are copied in, any hooks run, then ✓ lifted feature-y to … and ↪ your shell `cd`s there |
+| `feature-y` only exists on one remote | a local branch tracking it is created in the new worktree, then as above |
+| `feature-y` is already checked out in a worktree | ↪ feature-y lives in … — hopping (nothing created) |
+| Its worktree folder was deleted | ⚠ stale entry removed, then a new worktree as above |
+| Its worktree folder was deleted but the worktree is locked | ✗ … git worktree unlock … first — nothing touched |
+| `feature-y` is checked out in the main checkout | ✗ … can't lift it |
+| No such local or remote branch | ✗ no branch feature-y |
+| The branch exists on several remotes | ✗ … exists on several remotes — create it locally first |
+| The target folder already exists | ✗ … already exists — nothing touched |
+| A file copy or a hook fails | ⚠ could not copy … / hook … failed — the worktree is kept, you still hop there, and the exit code is 1 |
+| No shell wrapper (a script, an agent, a shell opened before installing) | the worktree is created, then ⚠ no shell wrapper to hop — cd … (exit 0) |
+| `~/.gitswitcheroo` can't be parsed, or `newWorktreePath` has no `{branch}` or an unknown placeholder | ✗ … — nothing touched |
+
 ## Scenarios
 
 **Reviewing what an agent built.** Agent A works in `../shop-agent-login` on `feature-login`. From your main checkout, `git co feature-login` drops you into `../shop-agent-login` — you're looking at the agent's actual files, not a stale copy.
@@ -70,11 +89,36 @@ curl -fsSL https://raw.githubusercontent.com/pawelma/git-switcheroo/main/install
 
 **Testing what an agent built.** The agent finished `feature-x` in its worktree, but trying it out needs the slow setup (dependencies, `.env`, database) that only your main checkout has. `git land` from the worktree moves `feature-x` and its uncommitted work into the main checkout, removes the worktree and drops you there; point the agent at the main checkout to keep going. The worktree's gitignored files (its own `node_modules`, `.env`…) go with it — the main checkout keeps its own.
 
+**Looking at other work while an agent uses the main checkout.** An agent is busy in your main checkout and you want to look at or test `feature-y` without disturbing its files. `git lift feature-y` creates `../shop-feature-y` next to the repo, copies your `.env` and `.tool-versions` into it, runs your `newWorktreeHook` (say, `bun install --frozen-lockfile`) and drops you there. Poke around, run it, and when you're done `cd` back to the main checkout and `git worktree remove ../shop-feature-y`. Only `git land feature-y` once the agent is finished with the main checkout and you actually want the branch there — it switches the main checkout's files.
+
 **Deep in a subdirectory.** In `app/models`? You land in `app/models` of the other worktree.
 
 **Agent cleaned up its folder.** `rm -rf`'d worktrees leave stale entries that make git refuse the branch forever. switcheroo removes just that entry (never `git worktree prune`, which would touch other agents' worktrees) and checks out.
 
 **Scripts and AI agents.** The wrapper only exists in *interactive* shells, so agents and scripts calling `git co` get plain git. If something runs `git sr` without the wrapper, it can't move the shell — so it stops with `✗ feature-x is checked out at … — cd there` and exit code 2 instead of pretending.
+
+## Configuration
+
+Optional. `git lift` reads `~/.gitswitcheroo` (git-config syntax, `[switcheroo]` section). The installer writes this starter file if it's missing and never overwrites it; uninstalling leaves it alone.
+
+```ini
+[switcheroo]
+	# where git lift puts worktrees; relative paths are relative to the main checkout
+	newWorktreePath = ../{repo}-{branch}
+	# gitignored files copied from the main checkout (matched against the file name)
+	newWorktreeCopy = .env
+	newWorktreeCopy = .env.*
+	newWorktreeCopy = *.env
+	newWorktreeCopy = .tool-versions
+	# run in the new worktree after creation and copying
+	# newWorktreeHook = bun install --frozen-lockfile
+```
+
+- **`newWorktreePath`** (default `../{repo}-{branch}`). `{repo}` is the folder name of the main checkout, `{branch}` is the branch name with `/` turned into `-`. Relative paths start from the main checkout; `~/` means your home directory. It must contain `{branch}`, or every lift would collide.
+- **`newWorktreeCopy`** (repeatable). Glob patterns matched against the file names of *gitignored* files in the main checkout; matches are copied to the same relative path in the new worktree, never overwriting anything. Setting any `newWorktreeCopy` replaces all four defaults, so list the ones you still want; a single empty `newWorktreeCopy =` copies nothing. `node_modules` and nested repos or worktrees are skipped.
+- **`newWorktreeHook`** (repeatable). Commands run with `sh -c` inside the new worktree, in order, after copying. They see `SWITCHEROO_BRANCH`, `SWITCHEROO_WORKTREE` (the new worktree) and `SWITCHEROO_MAIN` (the main checkout).
+
+Exit codes for `git lift`: `0` on success (including when there's no shell wrapper to hop with); `1` if a copy or a hook failed — the worktree is kept and you still hop there — or if the lift was refused (the table above); `64` for a usage error; `128` outside a git work tree.
 
 ## How it works
 
@@ -90,9 +134,13 @@ Installed files:
 ~/.config/fish/conf.d/git-switcheroo.fish
 ~/.config/git-switcheroo/git-switcheroo.sh   (sourced from ~/.bashrc / ~/.zshrc)
 ~/.config/git-switcheroo/config              (commands you picked)
+~/.gitswitcheroo                             (git lift settings; only if missing, kept on uninstall)
 git config --global alias.sr '!git-switcheroo sr'
 git config --global alias.land '!git-switcheroo land'
+git config --global alias.lift '!git-switcheroo lift'
 git config --global alias.la '!git-switcheroo land'      (only if you picked la)
+git config --global alias.li '!git-switcheroo lift'      (only if you picked li)
+git config --global alias.cow '!git-switcheroo lift'     (only if you picked cow)
 ```
 
 `XDG_BIN_HOME`, `XDG_CONFIG_HOME` and `ZDOTDIR` are respected. On macOS, bash login shells read `~/.bash_profile` — make sure it sources `~/.bashrc`.
@@ -102,6 +150,8 @@ git config --global alias.la '!git-switcheroo land'      (only if you picked la)
 **Will it break my existing `co` alias?** No. Your aliases are never modified; the shell function intercepts `git co` before git sees it. In shells without the function, your alias works as before.
 
 **Why is `la` opt-in?** Many people already use `git la` for `git log --all`. If you have an `la` alias, the installer leaves it alone.
+
+**Why are `li` and `cow` opt-in?** Same reason as `la`: short aliases are often taken already, so the installer leaves them alone unless you pick them. `git lift` itself is always there.
 
 **Why `sr` and not `sw`?** `sr` (switcheroo) doesn't clash with common aliases. It behaves like `git switch` for anything that isn't a plain branch name.
 

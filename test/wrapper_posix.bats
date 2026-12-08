@@ -102,3 +102,26 @@ in_zsh() {
   assert_output_contains "PWD=$REPO"
   [ ! -d "$WT" ]
 }
+
+@test "bash: git lift hops into the new worktree" {
+  git -C "$REPO" branch topic
+  in_bash "cd '$REPO/app'; git lift topic; echo \"PWD=\$PWD\""
+  [ "$status" -eq 0 ]
+  assert_output_contains "PWD=$TEST_ROOT/repo-topic/app"
+}
+
+@test "zsh: git lift hops into the new worktree" {
+  git -C "$REPO" branch topic
+  in_zsh "cd '$REPO/app'; git lift topic; echo \"PWD=\$PWD\""
+  [ "$status" -eq 0 ]
+  assert_output_contains "PWD=$TEST_ROOT/repo-topic/app"
+}
+
+@test "bash: git cow lifts when selected" {
+  git -C "$REPO" branch topic
+  echo 'commands="co cow"' >"$XDG_CONFIG_HOME/git-switcheroo/config"
+  git config --global alias.cow '!git-switcheroo lift'
+  in_bash "cd '$REPO/app'; git cow topic; echo \"PWD=\$PWD\""
+  [ "$status" -eq 0 ]
+  assert_output_contains "PWD=$TEST_ROOT/repo-topic/app"
+}

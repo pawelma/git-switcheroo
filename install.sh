@@ -11,6 +11,7 @@ posix_wrapper=$config_dir/git-switcheroo.sh
 source_line="[ -f \"$posix_wrapper\" ] && . \"$posix_wrapper\" # git-switcheroo"
 bashrc=$HOME/.bashrc
 zshrc=${ZDOTDIR:-$HOME}/.zshrc
+user_config=$HOME/.gitswitcheroo
 tty=${SWITCHEROO_TTY:-/dev/tty}
 
 say() { printf '%s\n' "$*" >&2; }
@@ -44,20 +45,38 @@ checkout_aliases() {
   done
 }
 
+is_checkout_alias() {
+  case "$(git config --global --get "alias.$1" 2>/dev/null)" in
+    checkout | switch) return 0 ;;
+  esac
+  return 1
+}
+
+short_aliases() {
+  for name in la li cow; do
+    is_checkout_alias "$name" || printf '%s ' "$name"
+  done
+}
+
 previous_selection() {
   sed -n 's/^commands=//p' "$config_file" | tr -d '"'
 }
 
 describe() {
+  if is_checkout_alias "$1"; then
+    printf 'alias for %s' "$(git config --global --get "alias.$1")"
+    return
+  fi
   case "$1" in
     checkout | switch) printf 'every interactive "git %s" (opt-in)' "$1" ;;
     la) printf 'short for git land (opt-in)' ;;
+    li | cow) printf 'short for git lift (opt-in)' ;;
     *) printf 'alias for %s' "$(git config --global --get "alias.$1")" ;;
   esac
 }
 
 choose_commands() {
-  options="$(checkout_aliases | tr '\n' ' ')checkout switch la"
+  options="$(checkout_aliases | tr '\n' ' ')checkout switch $(short_aliases)"
   if [ -f "$config_file" ]; then
     defaults=$(previous_selection)
   else
@@ -74,7 +93,7 @@ choose_commands() {
   fi
 
   say ""
-  say "Which commands should git-switcheroo take over? (git sr and git land are always installed)"
+  say "Which commands should git-switcheroo take over? (git sr, git land and git lift are always installed)"
   default_numbers=""
   i=0
   for name in $options; do
@@ -129,17 +148,18 @@ remove_alias() {
   fi
 }
 
-install_la_alias() {
+install_short_alias() {
+  is_checkout_alias "$1" && return 0
   case " $commands " in
-    *" la "*)
-      install_alias la land && return 0
+    *" $1 "*)
+      install_alias "$1" "$2" && return 0
       kept=""
       for name in $commands; do
-        [ "$name" = la ] || kept="$kept $name"
+        [ "$name" = "$1" ] || kept="$kept $name"
       done
       commands=${kept# }
       ;;
-    *) remove_alias la land ;;
+    *) remove_alias "$1" "$2" ;;
   esac
 }
 
@@ -158,8 +178,12 @@ uninstall() {
   remove_alias sr sr
   remove_alias land land
   remove_alias la land
+  remove_alias lift lift
+  remove_alias li lift
+  remove_alias cow lift
   remove_source_line "$bashrc"
   remove_source_line "$zshrc"
+  [ ! -f "$user_config" ] || say "  left $user_config in place"
   say "✓ git-switcheroo uninstalled — open a new shell"
 }
 
@@ -175,14 +199,22 @@ install() {
   fi
   install_alias sr sr "git sr still works in interactive shells" || true
   install_alias land land "git land still works in interactive shells" || true
-  install_la_alias
+  install_alias lift lift "git lift still works in interactive shells" || true
+  install_short_alias la land
+  install_short_alias li lift
+  install_short_alias cow lift
   printf 'commands="%s"\n' "$commands" >"$config_file"
+  if [ -e "$user_config" ]; then
+    say "  kept $user_config"
+  else
+    install_file config/gitswitcheroo "$user_config" 644
+  fi
   add_source_line "$bashrc"
   add_source_line "$zshrc"
 
   say ""
   say "✓ git-switcheroo installed"
-  say "  commands: sr land${commands:+ $commands}"
+  say "  commands: sr land lift${commands:+ $commands}"
   if [ "$shell_integrations" -eq 0 ]; then
     say "⚠ no shell config found to load git-switcheroo — add this line to your shell's rc file:"
     say "    $source_line"

@@ -28,9 +28,10 @@ source_line_count() {
   [ "$(cat "$CONFIG/config")" = 'commands="co"' ]
   [ "$(git config --global alias.sr)" = '!git-switcheroo sr' ]
   [ "$(git config --global alias.land)" = '!git-switcheroo land' ]
+  [ "$(git config --global alias.lift)" = '!git-switcheroo lift' ]
   [ "$(git config --global alias.co)" = "checkout" ]
   assert_output_contains "✓ git-switcheroo installed"
-  assert_output_contains "commands: sr land co"
+  assert_output_contains "commands: sr land lift co"
 }
 
 @test "adds the source line only to rc files that exist, once" {
@@ -62,7 +63,9 @@ source_line_count() {
   assert_output_contains "3) [ ] checkout"
   assert_output_contains "4) [ ] switch"
   assert_output_contains "5) [ ] la — short for git land (opt-in)"
-  assert_output_contains "(git sr and git land are always installed)"
+  assert_output_contains "7) [ ] cow — short for git lift (opt-in)"
+  assert_output_contains "6) [ ] li — short for git lift (opt-in)"
+  assert_output_contains "(git sr, git land and git lift are always installed)"
   refute_output_contains "cob"
   [ "$(cat "$CONFIG/config")" = 'commands="co switch"' ]
 }
@@ -201,4 +204,79 @@ FAKE
   run sh "$SWITCHEROO_ROOT/install.sh" --uninstall
   run git config --global alias.la
   [ "$status" -ne 0 ]
+}
+
+@test "li and cow are installed when picked" {
+  install_with "co li cow"
+  [ "$status" -eq 0 ]
+  [ "$(git config --global alias.li)" = '!git-switcheroo lift' ]
+  [ "$(git config --global alias.cow)" = '!git-switcheroo lift' ]
+  [ "$(cat "$CONFIG/config")" = 'commands="co li cow"' ]
+}
+
+@test "picker offers li and cow unselected" {
+  answer ""
+  assert_output_contains "[ ] li — short for git lift (opt-in)"
+  assert_output_contains "[ ] cow — short for git lift (opt-in)"
+  assert_output_contains "(git sr, git land and git lift are always installed)"
+}
+
+@test "keeps an existing cow alias that is not ours" {
+  git config --global alias.cow "commit --amend"
+  install_with "co cow"
+  [ "$status" -eq 0 ]
+  [ "$(git config --global alias.cow)" = "commit --amend" ]
+  assert_output_contains "⚠ alias.cow is already set to 'commit --amend' — left as is"
+  [ "$(cat "$CONFIG/config")" = 'commands="co"' ]
+}
+
+@test "dropping li on reinstall removes its alias" {
+  install_with "co li"
+  install_with "co"
+  run git config --global alias.li
+  [ "$status" -ne 0 ]
+}
+
+@test "writes a starter ~/.gitswitcheroo" {
+  install_with "co"
+  [ "$(git config -f "$HOME/.gitswitcheroo" switcheroo.newWorktreePath)" = '../{repo}-{branch}' ]
+  [ "$(git config -f "$HOME/.gitswitcheroo" --get-all switcheroo.newWorktreeCopy | tr '\n' ' ')" = '.env .env.* *.env .tool-versions ' ]
+}
+
+@test "never overwrites ~/.gitswitcheroo" {
+  printf '[switcheroo]\n\tnewWorktreePath = /x/{branch}\n' >"$HOME/.gitswitcheroo"
+  install_with "co"
+  [ "$(git config -f "$HOME/.gitswitcheroo" switcheroo.newWorktreePath)" = '/x/{branch}' ]
+  assert_output_contains "kept $HOME/.gitswitcheroo"
+}
+
+@test "uninstall removes lift aliases and keeps ~/.gitswitcheroo" {
+  install_with "co li cow"
+  run sh "$SWITCHEROO_ROOT/install.sh" --uninstall
+  [ "$status" -eq 0 ]
+  assert_output_contains "left $HOME/.gitswitcheroo in place"
+  [ -f "$HOME/.gitswitcheroo" ]
+  for name in lift li cow; do
+    run git config --global "alias.$name"
+    [ "$status" -ne 0 ]
+  done
+}
+
+@test "an existing cow checkout alias stays a checkout alias" {
+  git config --global alias.cow checkout
+  install_with "cow"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CONFIG/config")" = 'commands="cow"' ]
+  [ "$(git config --global alias.cow)" = checkout ]
+  refute_output_contains "alias.cow is already set"
+}
+
+@test "the picker lists an existing cow checkout alias once" {
+  git config --global alias.cow checkout
+  answer ""
+  [ "$status" -eq 0 ]
+  assert_output_contains "cow — alias for checkout"
+  refute_output_contains "cow — short for git lift"
+  [ "$(printf '%s\n' "$output" | grep -c ') \[.\] cow ')" -eq 1 ]
+  [ "$(cat "$CONFIG/config")" = 'commands="co sw cow"' ]
 }

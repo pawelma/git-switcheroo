@@ -252,12 +252,246 @@ land_branch() {
   land_hop "$main"
 }
 
+lift_requested() {
+  [ "$1" = lift ] || [ "$(git config --get "alias.$1" 2>/dev/null)" = '!git-switcheroo lift' ]
+}
+
+switcheroo_config() {
+  [ -f "$HOME/.gitswitcheroo" ] || return 1
+  git config -f "$HOME/.gitswitcheroo" "$@"
+}
+
+fill_placeholder() {
+  fill_rest=$1 fill_out=''
+  while :; do
+    case $fill_rest in
+      *"{$2}"*)
+        fill_out=$fill_out${fill_rest%%"{$2}"*}$3
+        fill_rest=${fill_rest#*"{$2}"}
+        ;;
+      *) break ;;
+    esac
+  done
+  printf '%s' "$fill_out$fill_rest"
+}
+
+read_worktree_path_template() {
+  template=$(switcheroo_config --get switcheroo.newWorktreePath) || template=''
+  [ -n "$template" ] || template='../{repo}-{branch}'
+  case $template in
+    *'{branch}'*) ;;
+    *) fail "newWorktreePath $template has no {branch} — every lift would collide"; exit 1 ;;
+  esac
+  leftover=$(printf '%s' "$template" | sed 's/{repo}//g; s/{branch}//g' | sed -n 's/.*\({[^}]*}\).*/\1/p')
+  [ -z "$leftover" ] || { fail "newWorktreePath has unknown placeholder $leftover — use {repo} and {branch}"; exit 1; }
+}
+
+new_worktree_path() {
+  candidate=$(fill_placeholder "$template" repo "$(basename "$1")")
+  candidate=$(fill_placeholder "$candidate" branch "$(printf '%s' "$2" | tr / -)")
+  case $candidate in
+    \~/*) candidate=$HOME/${candidate#\~/} ;;
+  esac
+  case $candidate in
+    /*) ;;
+    *) candidate=$1/$candidate ;;
+  esac
+  printf '%s\n' "$candidate" | awk -F/ '
+    {
+      for (i = 1; i <= NF; i++) {
+        if ($i == "" || $i == ".") continue
+        if ($i == "..") { if (n > 0) n--; continue }
+        parts[++n] = $i
+      }
+      out = ""
+      for (i = 1; i <= n; i++) out = out "/" parts[i]
+      print (out == "" ? "/" : out)
+    }'
+}
+
+remote_branch_ref() {
+  git for-each-ref --format='%(refname:strip=2)' refs/remotes | SWITCHEROO_BRANCH=$1 awk '
+    /^[^\/]*\/HEAD$/ { next }
+    { i = index($0, "/"); if (substr($0, i + 1) == ENVIRON["SWITCHEROO_BRANCH"]) print }
+  '
+}
+
+copy_pattern_matches() {
+  for cpm_pattern in $copy_patterns; do
+    # shellcheck disable=SC2254
+    case $1 in
+      $cpm_pattern) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+list_copy_candidates() {
+  lcc_root=$1
+  # shellcheck disable=SC2086
+  set -- $copy_patterns
+  [ $# -gt 0 ] || return 0
+  lcc_ignored=$(git -C "$lcc_root" ls-files -z --others --ignored --exclude-standard --directory | tr '\0' '\n')
+  set --
+  for lcc_entry in $lcc_ignored; do
+    case $lcc_entry in
+      */) [ -e "$lcc_root/${lcc_entry}.git" ] || set -- "$@" "$lcc_root/${lcc_entry%/}" ;;
+      *) ! copy_pattern_matches "${lcc_entry##*/}" || printf '%s\n' "$lcc_entry" ;;
+    esac
+  done
+  [ $# -gt 0 ] || return 0
+  set -- "$@" -name node_modules -prune -o -name .git -prune -print -o -type f '('
+  lcc_first=true
+  for lcc_pattern in $copy_patterns; do
+    [ "$lcc_first" = true ] || set -- "$@" -o
+    set -- "$@" -name "$lcc_pattern"
+    lcc_first=false
+  done
+  find "$@" ')' -print | SWITCHEROO_ROOT=$lcc_root awk '
+    { line[NR] = $0; if ($0 ~ /\/\.git$/) repo[substr($0, 1, length($0) - 5)] = 1 }
+    END {
+      root = ENVIRON["SWITCHEROO_ROOT"] "/"
+      for (i = 1; i <= NR; i++) {
+        path = line[i]
+        if (path ~ /\/\.git$/) continue
+        nested = 0
+        dir = path
+        while (sub(/\/[^\/]*$/, "", dir)) if (dir in repo) { nested = 1; break }
+        if (!nested) print substr(path, length(root) + 1)
+      }
+    }'
+}
+
+copy_local_files() {
+  copy_patterns=$(switcheroo_config --get-all switcheroo.newWorktreeCopy) || copy_patterns='.env
+.env.*
+*.env
+.tool-versions'
+  clf_ifs=$IFS
+  IFS='
+'
+  set -f
+  for clf_rel in $(list_copy_candidates "$1"); do
+    clf_dest=$2/$clf_rel
+    [ -e "$clf_dest" ] && continue
+    if mkdir -p "$(dirname "$clf_dest")" &&
+      cp -p "$1/$clf_rel" "$clf_dest.switcheroo.$$" 2>/dev/null &&
+      mv "$clf_dest.switcheroo.$$" "$clf_dest"; then
+      say "  copied $clf_rel"
+    else
+      rm -f "$clf_dest.switcheroo.$$"
+      warn "could not copy $clf_rel"
+      lift_rc=1
+    fi
+  done
+  set +f
+  IFS=$clf_ifs
+}
+
+run_new_worktree_hooks() {
+  rnh_hooks=$(switcheroo_config -z --get-all switcheroo.newWorktreeHook 2>/dev/null | tr '\0' '\n')
+  rnh_ifs=$IFS
+  IFS='
+'
+  set -f
+  for rnh_cmd in $rnh_hooks; do
+    if (unset SWITCHEROO_CD_FILE && cd "$2" && SWITCHEROO_BRANCH=$1 SWITCHEROO_WORKTREE=$2 SWITCHEROO_MAIN=$3 sh -c "$rnh_cmd" </dev/null) >&2; then
+      say "  ran $rnh_cmd"
+    else
+      rnh_status=$?
+      warn "hook $rnh_cmd failed (exit $rnh_status)"
+      lift_rc=1
+    fi
+  done
+  set +f
+  IFS=$rnh_ifs
+}
+
+lift_branch() {
+  [ $# -eq 1 ] || { say "usage: git lift <branch>"; exit 64; }
+  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { fail "not inside a git work tree"; exit 128; }
+  main=$(main_worktree)
+  [ -n "$main" ] || { fail "no main checkout to lift from (bare repository)"; exit 1; }
+  branch=$1
+  prefix=${GIT_PREFIX:-$(git rev-parse --show-prefix)}
+  lift_rc=0
+
+  if [ -f "$HOME/.gitswitcheroo" ] && ! git config -f "$HOME/.gitswitcheroo" --list >/dev/null 2>&1; then
+    fail "could not read $HOME/.gitswitcheroo"
+    exit 1
+  fi
+  read_worktree_path_template
+
+  if [ "$(git -C "$main" symbolic-ref --short -q HEAD)" = "$branch" ]; then
+    fail "$branch is checked out in the main checkout $main — can't lift it"
+    exit 1
+  fi
+
+  holder=$(worktree_holding "$branch")
+  if [ -n "$holder" ]; then
+    wt_path=$(printf '%s\n' "$holder" | sed -n 1p)
+    wt_lock=$(printf '%s\n' "$holder" | sed -n 2p)
+    wt_reason=$(printf '%s\n' "$holder" | sed -n 3p)
+    if [ -d "$wt_path" ]; then
+      if [ -z "${SWITCHEROO_CD_FILE:-}" ]; then
+        land_hop "$wt_path"
+      else
+        hand_to_shell "$wt_path"
+        hop "$branch lives in $wt_path — hopping"
+        say "  $(git -C "$wt_path" log -1 --format='%h %s')"
+      fi
+      exit 0
+    elif [ "$wt_lock" = locked ]; then
+      fail "$branch held by locked worktree $wt_path${wt_reason:+ ($wt_reason)} — git worktree unlock $wt_path first"
+      exit 1
+    fi
+    warn "worktree $wt_path for $branch is gone — removing stale entry"
+    git worktree remove "$wt_path" || { fail "could not remove stale worktree $wt_path"; exit 1; }
+  fi
+
+  start_point=''
+  if ! git show-ref --verify --quiet "refs/heads/$branch"; then
+    remotes=$(remote_branch_ref "$branch")
+    case $remotes in
+      '') fail "no branch $branch"; exit 1 ;;
+      *"
+"*) fail "$branch exists on several remotes — create it locally first"; exit 1 ;;
+    esac
+    start_point=$remotes
+  fi
+
+  target=$(new_worktree_path "$main" "$branch") || exit 1
+  if [ -e "$target" ]; then
+    fail "$target already exists — nothing touched"
+    exit 1
+  fi
+  mkdir -p "$(dirname "$target")" || { fail "could not create $(dirname "$target")"; exit 1; }
+  target=$(cd "$(dirname "$target")" && pwd -P)/$(basename "$target")
+
+  if [ -n "$start_point" ]; then
+    git -C "$main" worktree add -q --track -b "$branch" "$target" "$start_point"
+  else
+    git -C "$main" worktree add -q "$target" "$branch"
+  fi || { fail "git worktree add failed for $branch at $target"; exit 1; }
+
+  copy_local_files "$main" "$target"
+  run_new_worktree_hooks "$branch" "$target" "$main"
+
+  ok "lifted $branch to $target ($(git -C "$target" log -1 --format='%h %s'))"
+  land_hop "$target"
+  return "$lift_rc"
+}
+
 [ $# -ge 1 ] || { say "usage: git-switcheroo <command> [args...]"; exit 64; }
 cmd=$1
 shift
 if land_requested "$cmd"; then
   land_branch "$@"
   exit 0
+fi
+if lift_requested "$cmd"; then
+  lift_branch "$@"
+  exit $?
 fi
 underlying=$(underlying_command "$cmd")
 [ -n "$underlying" ] || exec git "$cmd" "$@"
